@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Transcribe audio longer than 35 seconds using application-side pause splitting."""
+"""Transcribe audio longer than 35 seconds using application-side pause splitting on PNPU."""
 
 import argparse
 from pathlib import Path
@@ -11,6 +11,8 @@ import soundfile as sf
 from pandora_cohere_transcribe import ASRModel
 
 DEFAULT_AUDIO = Path(__file__).resolve().parents[1] / "assets" / "sample_en.wav"
+DEFAULT_MODEL = Path("models/targets/pnpu/cohere-transcribe-2.0-Q8_0.pnpu")
+DEFAULT_MMPROJ = Path("models/targets/pnpu/mmproj-cohere-transcribe-2.0-Q8_0.pnpu")
 
 
 def split_audio_at_pauses(pcm: np.ndarray, sr: int, max_window_s: float = 30.0) -> list[tuple[float, np.ndarray]]:
@@ -50,15 +52,21 @@ def main() -> None:
         default=DEFAULT_AUDIO,
         help="Path to audio file (default: examples/assets/sample_en.wav)",
     )
-    parser.add_argument("--model-dir", type=Path, default=Path("models"), help="Path to model directory (default: ./models)")
-    parser.add_argument("--language", type=str, default=None, help="Language name or ISO-639-1 code; omit for auto-detect. Supported (14): Arabic (ar), Chinese (zh), Dutch (nl), English (en), French (fr), German (de), Greek (el), Italian (it), Japanese (ja), Korean (ko), Polish (pl), Portuguese (pt), Spanish (es), Vietnamese (vi)")
+    parser.add_argument("--model-file", type=Path, default=DEFAULT_MODEL, help="Path to encrypted .pnpu model file")
+    parser.add_argument("--mmproj-file", type=Path, default=DEFAULT_MMPROJ, help="Path to encrypted .pnpu audio encoder file")
+    parser.add_argument(
+        "--language",
+        type=str,
+        default=None,
+        help="Language name or ISO-639-1 code; omit for auto-detect. Supported (14): Arabic (ar), Chinese (zh), Dutch (nl), English (en), French (fr), German (de), Greek (el), Italian (it), Japanese (ja), Korean (ko), Polish (pl), Portuguese (pt), Spanish (es), Vietnamese (vi)",
+    )
     parser.add_argument("--style", choices=["verbatim", "clean"], default="verbatim")
     args = parser.parse_args()
 
     pcm, sr = sf.read(str(args.audio), dtype="float32", always_2d=False)
     chunks = split_audio_at_pauses(pcm, sr, max_window_s=30.0)
 
-    with ASRModel.from_pretrained(args.model_dir) as model:
+    with ASRModel.from_pretrained(args.model_file, mmproj_file=args.mmproj_file) as model:
         for idx, (offset_s, chunk_pcm) in enumerate(chunks, 1):
             res = model.transcribe(chunk_pcm, sample_rate=sr, language=args.language, style=args.style)
             print(f"[{offset_s:6.2f}s - {offset_s + res.duration_s:6.2f}s] (chunk {idx}/{len(chunks)}): {res.text}")

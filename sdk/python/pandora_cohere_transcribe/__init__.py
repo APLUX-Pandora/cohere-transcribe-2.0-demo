@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pandora Cohere-Transcribe-2.0 Python SDK."""
+"""Pandora Cohere-Transcribe-2.0 Python SDK (PNPU)."""
 
-from ._native import discover_model_dir
-from ._runtime import CpuOptions, QnnOptions, Runtime, RuntimeNativeError
+from ._runtime import CpuOptions, PnpuOptions, Runtime, RuntimeNativeError
 from .errors import (
     AudioTooLongError,
     BackendError,
@@ -22,14 +21,14 @@ from .model import (
     WordTimestamp,
 )
 
-__version__ = "1.0.0"
+__version__ = "2.0.0"
 
 __all__ = [
     "__version__",
     "ASRModel",
     "Runtime",
     "CpuOptions",
-    "QnnOptions",
+    "PnpuOptions",
     "RuntimeNativeError",
     "TranscriptionChunk",
     "TranscriptionResult",
@@ -37,7 +36,6 @@ __all__ = [
     "WordTimestamp",
     "SUPPORTED_LANGUAGES",
     "SUPPORTED_STYLES",
-    "discover_model_dir",
     "PandoraASRError",
     "InvalidInputError",
     "UnsupportedFeatureError",

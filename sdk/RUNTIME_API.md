@@ -1,6 +1,6 @@
 # Runtime
 
-`pandora_cohere_transcribe` · Hardware settings for advanced use: CPU affinity, QNN performance mode, QNN priority and NPU device.
+`pandora_cohere_transcribe` · Hardware settings for advanced use: CPU affinity, PNPU performance mode, and NPU device selection.
 
 Most applications do not need this page. When you load a model without `runtime=`, or with `runtime=None`, the SDK applies the default settings below. Use a Runtime only to change those settings.
 
@@ -10,7 +10,6 @@ Most applications do not need this page. When you load a model without `runtime=
 | --- | --- |
 | CPU affinity | `"default"`: the SDK's recommended CPUs for the detected SoC |
 | Performance mode | `"burst"` |
-| Priority | `"normal"` |
 | NPU device | `0` |
 
 The recommended CPUs are QCS8625: CPU 2, 3, 7 (`0x8c`); QCS8275: CPU 1, 2, 3 (`0x0e`); all other SoCs, including QCS8550 and QCS9075: CPU 5, 6, 7 (`0xe0`).
@@ -22,10 +21,9 @@ The recommended CPUs are QCS8625: CPU 2, 3, 7 (`0x8c`); QCS8275: CPU 1, 2, 3 (`0
 | `CpuOptions.affinity` | `"default"`, or a nonempty list of CPU IDs such as `[1, 2, 3]`. The CPUs must exist, be online and be allowed for the process. |
 | `CpuOptions.audio_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host audio preprocessing. |
 | `CpuOptions.video_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host video preprocessing. |
-| `CpuOptions.vision_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host vision/image preprocessing. |
-| `QnnOptions.performance_mode` | One of the performance modes below. |
-| `QnnOptions.priority` | `"low"`, `"normal"`, `"normal_high"` or `"high"`. |
-| `QnnOptions.device_id` | An NPU device ID available on the target, for example `1` for the second NPU on QCS9075. |
+| `CpuOptions.vision_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host vision preprocessing. |
+| `PnpuOptions.performance_mode` | One of the supported performance modes below. |
+| `PnpuOptions.device_id` | Physical NPU ID: single integer (`0` default, or `1` on dual-NPU devices such as QCS9075) or nonempty list of unique integers (such as `[0, 1]` on QCS9075 for dual-NPU execution). |
 
 Invalid types or values raise an error when the Runtime is created. Unsupported settings, missing CPUs and unavailable devices raise an error; the SDK never ignores, narrows or replaces a setting silently. Settings are fixed for the lifetime of a Runtime.
 
@@ -38,31 +36,37 @@ Invalid types or values raise an error when the Runtime is created. Unsupported 
 | `"high_power_saver"`, `"power_saver"`, `"low_power_saver"`, `"extreme_power_saver"` | Off |
 | `"system_settings"` | Off; the system manages performance |
 
-The modes are listed from highest performance to lowest power. The SDK applies the RPC settings recommended by QNN for each mode; they are not user options.
+The modes are listed from highest performance to lowest power.
 
 ## Supported by this SDK
 
 | Option | Supported values |
 | --- | --- |
 | `CpuOptions.affinity` | All values above |
-| `CpuOptions.audio_affinity` | All values above |
-| `CpuOptions.video_affinity` | Accepted by `Runtime` (not used by this ASR SDK) |
-| `CpuOptions.vision_affinity` | Accepted by `Runtime` (not used by this ASR SDK) |
-| `QnnOptions.performance_mode` | All values above |
-| `QnnOptions.priority` | All values above |
-| `QnnOptions.device_id` | All NPU device IDs available on the target device |
+| `CpuOptions.audio_affinity` | All values above (applied to audio resampling and downmixing) |
+| `PnpuOptions.performance_mode` | `"burst"`, `"sustained_high_performance"`, `"high_performance"`, `"balanced"`, `"low_balanced"`, `"high_power_saver"`, `"power_saver"`, `"low_power_saver"`. Requesting `"extreme_power_saver"` or `"system_settings"` raises `UnsupportedFeatureError`. |
+| `PnpuOptions.device_id` | `0` on single-NPU devices (`QCS8550`, `QCS8625`, `QCS8275`); `0`, `1`, or `[0, 1]` on dual-NPU devices (`QCS9075`). Requesting an unavailable device raises `UnsupportedFeatureError`. |
 
 ## Usage
 
 ```python
-from pandora_cohere_transcribe import ASRModel, Runtime, CpuOptions, QnnOptions
+from pandora_cohere_transcribe import ASRModel, CpuOptions, PnpuOptions, Runtime
 
-with Runtime(cpu=CpuOptions(affinity=[1, 2, 3]),
-             qnn=QnnOptions(performance_mode="balanced", device_id=0)) as runtime:
-    with ASRModel.from_pretrained("models", runtime=runtime) as model:
+with Runtime(
+    cpu=CpuOptions(affinity=[1, 2, 3]),
+    pnpu=PnpuOptions(performance_mode="balanced", device_id=0),
+) as runtime:
+    with ASRModel.from_pretrained(
+        "models/targets/pnpu/cohere-transcribe-2.0-Q8_0.pnpu",
+        mmproj_file="models/targets/pnpu/mmproj-cohere-transcribe-2.0-Q8_0.pnpu",
+        runtime=runtime,
+    ) as model:
         result = model.transcribe("examples/assets/sample_en.wav")
+        print(result.text)
     print(runtime.status())
 ```
+
+On dual-NPU devices (`QCS9075`), pass `PnpuOptions(device_id=[0, 1])` to enable dual-NPU execution.
 
 ## Status
 
@@ -74,10 +78,9 @@ with Runtime(cpu=CpuOptions(affinity=[1, 2, 3]),
 | `cpu_affinity` | Requested affinity |
 | `cpu_mask` | Submitted CPU mask, such as `"0xe0"` |
 | `audio_cpu_affinity`, `audio_cpu_mask` | Audio preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
-| `video_cpu_affinity`, `video_cpu_mask` | Video preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
-| `vision_cpu_affinity`, `vision_cpu_mask` | Vision/image preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
-| `performance_mode`, `priority`, `device_id` | Submitted QNN settings |
-| `rpc_control_latency_us`, `rpc_polling_time_us` | Submitted RPC settings |
+| `video_cpu_affinity`, `video_cpu_mask` | Video preprocessing affinity and resolved CPU mask |
+| `vision_cpu_affinity`, `vision_cpu_mask` | Vision preprocessing affinity and resolved CPU mask |
+| `performance_mode`, `device_id`, `device_ids` | Submitted PNPU performance mode and NPU device IDs |
 
 ## Lifecycle
 

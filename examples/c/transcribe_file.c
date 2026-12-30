@@ -63,8 +63,13 @@ static int load_wav_pcm(const char* path, float** out_pcm, size_t* out_frames,
 }
 
 int main(int argc, char** argv) {
-  const char* model_dir = (argc >= 2) ? argv[1] : "models";
-  const char* wav_path = (argc >= 3) ? argv[2] : "examples/assets/sample_en.wav";
+  const char* model_file = (argc >= 2)
+      ? argv[1]
+      : "models/targets/pnpu/cohere-transcribe-2.0-Q8_0.pnpu";
+  const char* mmproj_file = (argc >= 3)
+      ? argv[2]
+      : "models/targets/pnpu/mmproj-cohere-transcribe-2.0-Q8_0.pnpu";
+  const char* wav_path = (argc >= 4) ? argv[3] : "examples/assets/sample_en.wav";
 
   float* pcm = NULL;
   size_t frames = 0;
@@ -74,10 +79,20 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  char opts_json[2048];
+  int n = snprintf(opts_json, sizeof(opts_json),
+                   "{\"model_file\":\"%s\",\"mmproj_file\":\"%s\"}",
+                   model_file, mmproj_file);
+  if (n <= 0 || (size_t)n >= sizeof(opts_json)) {
+    fprintf(stderr, "Model path too long\n");
+    free(pcm);
+    return 1;
+  }
+
   pct_model_t* model = NULL;
   pct_error_t err = {PCT_OK, NULL};
-  if (pct_create(model_dir, NULL, &model, &err) != PCT_OK) {
-    fprintf(stderr, "pct_create failed: %s\n", err.message ? err.message : "unknown");
+  if (pct_create_with_options(model_file, opts_json, NULL, &model, &err) != PCT_OK) {
+    fprintf(stderr, "pct_create_with_options failed: %s\n", err.message ? err.message : "unknown");
     pct_error_free(&err);
     free(pcm);
     return 1;
@@ -95,9 +110,8 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  printf("Language: %s\n", res.language ? res.language : "auto");
+  printf("Language: %s\n", (res.language && res.language[0]) ? res.language : "auto");
   printf("Text: %s\n", res.text ? res.text : "");
-  printf("Words: %zu\n", res.num_words);
 
   pct_result_free(&res);
   pct_destroy(model);

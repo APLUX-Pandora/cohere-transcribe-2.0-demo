@@ -17,7 +17,7 @@ extern "C" {
 #define PCT_API
 #endif
 
-#define PCT_VERSION "1.0.0"
+#define PCT_VERSION "2.0.0"
 #define PCT_MAX_BATCH_SIZE 8
 #define PCT_MAX_AUDIO_SECONDS 35.0
 
@@ -49,7 +49,7 @@ typedef struct pct_audio_input {
 typedef struct pct_options {
   const char* language;    /* NULL = auto-detect, or 14 official names / ISO codes */
   const char* style;       /* NULL or "verbatim" (default) or "clean" */
-  int32_t timestamps;      /* 1 = compute word-level timestamps (default), 0 = off */
+  int32_t timestamps;      /* 1 = requested (reserved), 0 = off */
   int32_t channel;         /* -1 = downmix to mono (default), >=0 = select channel */
   uint32_t max_new_tokens; /* 0 = default (448) */
 } pct_options_t;
@@ -80,10 +80,16 @@ typedef int (*pct_stream_cb_t)(const char* delta,
 
 PCT_API const char* pct_version(void);
 PCT_API pct_options_t pct_default_options(void);
-PCT_API pct_status_t pct_create(const char* model_dir,
+PCT_API pct_status_t pct_create(const char* model_file,
                                 pandora_runtime_t* runtime,
                                 pct_model_t** out_model,
                                 pct_error_t* out_err);
+PCT_API pct_status_t pct_create_with_options(const char* model_file,
+                                             const char* options_json,
+                                             pandora_runtime_t* runtime,
+                                             pct_model_t** out_model,
+                                             pct_error_t* out_err);
+PCT_API const char* pct_model_capabilities_json(pct_model_t* model);
 PCT_API void pct_destroy(pct_model_t* model);
 PCT_API pct_status_t pct_transcribe(pct_model_t* model,
                                     const float* pcm,

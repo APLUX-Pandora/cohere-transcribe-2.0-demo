@@ -14,18 +14,14 @@ Third-party and bundled components:
 2. Pandora Runtime (`pandora_runtime`)
    Copyright 2026 APLUX. Licensed under Apache License 2.0.
 
-3. Qualcomm QNN Runtime Libraries (`sdk/lib/qnn248/`)
-   Copyright Qualcomm Technologies, Inc. Subject to Qualcomm license terms; see
-   sdk/lib/qnn248/LICENSE.pdf, sdk/lib/qnn248/NOTICE.txt, and
-   sdk/lib/qnn248/QNN_NOTICE.txt.
+3. llama.cpp / ggml Runtime Libraries (statically linked into `sdk/lib/libpandora_cohere_transcribe.so` and DSP skels under `sdk/lib/pnpu/`)
+   Copyright (c) 2023-2026 The ggml authors. Licensed under the MIT License
+   (see LICENSES/llama-cpp-MIT.txt).
 
-4. OpenSSL (statically linked into `libpandora_cohere_transcribe.so`)
-   Licensed under the Apache License 2.0 (see LICENSES/OpenSSL.txt).
-
-5. nlohmann/json (header-only JSON parser)
+4. nlohmann/json (header-only JSON parser)
    Copyright (c) Niels Lohmann. Licensed under the MIT License
    (see LICENSES/MIT.txt).
 
-6. Bundled Multilingual Audio Samples (`demo/media/multilingual/`, `examples/assets/`)
+5. Bundled Multilingual Audio Samples (`demo/media/multilingual/`, `examples/assets/`)
    Derived from Google FLEURS, licensed under CC BY 4.0
    (see LICENSES/CC-BY-4.0.txt).

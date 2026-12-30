@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""High-level Python API for Pandora Cohere-Transcribe-2.0 ASR."""
+"""High-level Python API for Pandora Cohere-Transcribe-2.0 ASR (PNPU)."""
 
 from __future__ import annotations
 
 import codecs
 import ctypes
 import io
+import json
 import os
 import queue
 import threading
@@ -28,11 +29,11 @@ from ._native import (
     get_lib,
     raise_for_status,
 )
-from ._native import discover_model_dir
 from ._runtime import Runtime
 from .errors import (
     CancelledError,
     InvalidInputError,
+    ModelLoadError,
     PandoraASRError,
     UnsupportedFeatureError,
 )
@@ -94,7 +95,7 @@ class TranscriptionResult:
     duration_s: float
     finish_reason: str = "stop"
     words: list[WordTimestamp] = field(default_factory=list)
-    bucket_s: int = 10
+    bucket_s: int = 0
     encoder_ms: float = 0.0
     decoder_ms: float = 0.0
     decoder_steps: int = 0
@@ -513,17 +514,32 @@ class TranscriptionStream:
 
 
 class ASRModel:
-    """Pandora Cohere-Transcribe-2.0 ASR model on Qualcomm QNN HTP."""
+    """Pandora Cohere-Transcribe-2.0 ASR model on Qualcomm NPU (PNPU)."""
 
-    def __init__(self, model_dir: Path, handle: ctypes.c_void_p, runtime: Any = None) -> None:
+    def __init__(
+        self,
+        *,
+        model_file: Path,
+        mmproj_file: Path,
+        handle: ctypes.c_void_p,
+        runtime: Any = None,
+    ) -> None:
         self._lib = get_lib()
-        self._model_dir = model_dir
+        self._model_file = model_file
+        self._mmproj_file = mmproj_file
         self._handle: Optional[ctypes.c_void_p] = handle
         self._runtime = runtime
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._closed = False
         self._active_streams: set[TranscriptionStream] = set()
+        raw_caps = self._lib.pct_model_capabilities_json(handle)
+        try:
+            self._capabilities: dict[str, Any] = (
+                json.loads(raw_caps.decode("utf-8")) if raw_caps else {}
+            )
+        except Exception:
+            self._capabilities = {}
 
     def _unregister_stream(self, stream: TranscriptionStream) -> None:
         with self._state_lock:
@@ -532,47 +548,96 @@ class ASRModel:
     @classmethod
     def from_pretrained(
         cls,
-        model_dir: str | os.PathLike[str],
+        model_file: str | os.PathLike[str],
         *,
+        mmproj_file: Optional[str | os.PathLike[str]] = None,
+        async_init: bool = True,
+        load_threads: int = 3,
         runtime: Optional[Runtime] = None,
     ) -> "ASRModel":
-        """Load Cohere-Transcribe-2.0 from a model directory containing `models.json`."""
-        if model_dir is None:
-            raise InvalidInputError("model_dir is required and cannot be None.")
-        if not isinstance(model_dir, (str, os.PathLike)):
-            raise InvalidInputError(
-                f"model_dir must be a path-like string or Path, got {type(model_dir).__name__}"
-            )
-        if not str(model_dir).strip():
-            raise InvalidInputError("model_dir must be a non-empty path.")
+        """Load Cohere-Transcribe-2.0 from encrypted `.pnpu` model files."""
         if runtime is not None and not isinstance(runtime, Runtime):
-            raise TypeError(f"runtime must be a Runtime instance or None, got {type(runtime).__name__}")
-        resolved = discover_model_dir(model_dir)
-        lib = get_lib()
+            raise TypeError(
+                f"runtime must be a Runtime instance or None, got {type(runtime).__name__}"
+            )
 
+        rt_kind = getattr(runtime, "_backend_kind", None) if runtime is not None else None
+        if rt_kind is not None and rt_kind != "pnpu":
+            raise UnsupportedFeatureError(
+                "Unsupported runtime backend options; use PnpuOptions or default Runtime."
+            )
+
+        if not isinstance(async_init, bool):
+            raise InvalidInputError(
+                f"async_init must be a bool, got {type(async_init).__name__}"
+            )
+        if isinstance(load_threads, bool) or not isinstance(load_threads, int) or not (1 <= load_threads <= 16):
+            raise InvalidInputError("load_threads must be an int between 1 and 16.")
+
+        if not isinstance(model_file, (str, os.PathLike)) or not str(model_file).strip():
+            raise InvalidInputError("model_file must be a non-empty path to a .pnpu file.")
+        if mmproj_file is None or not isinstance(mmproj_file, (str, os.PathLike)) or not str(mmproj_file).strip():
+            raise InvalidInputError("mmproj_file is required and must be a path to a .pnpu file.")
+
+        mf_path = Path(model_file).expanduser().resolve()
+        mmf_path = Path(mmproj_file).expanduser().resolve()
+        if not mf_path.is_file():
+            raise ModelLoadError(f"Model file not found: {mf_path}")
+        if not mmf_path.is_file():
+            raise ModelLoadError(f"Audio encoder file not found: {mmf_path}")
+
+        lib = get_lib()
         out_handle = ctypes.c_void_p()
         err = PctError()
+        opts_json = json.dumps(
+            {
+                "model_file": str(mf_path),
+                "mmproj_file": str(mmf_path),
+                "async_init": async_init,
+                "load_threads": load_threads,
+            }
+        ).encode("utf-8")
+
         if runtime is not None:
             with runtime.borrow_handle() as rt_ptr:
-                status = lib.pct_create(
-                    str(resolved).encode("utf-8"),
+                status = lib.pct_create_with_options(
+                    str(mf_path).encode("utf-8"),
+                    opts_json,
                     rt_ptr,
                     ctypes.byref(out_handle),
                     ctypes.byref(err),
                 )
         else:
-            status = lib.pct_create(
-                str(resolved).encode("utf-8"),
+            status = lib.pct_create_with_options(
+                str(mf_path).encode("utf-8"),
+                opts_json,
                 None,
                 ctypes.byref(out_handle),
                 ctypes.byref(err),
             )
         raise_for_status(lib, status, err)
-        return cls(resolved, out_handle, runtime=runtime)
+        return cls(
+            model_file=mf_path,
+            mmproj_file=mmf_path,
+            handle=out_handle,
+            runtime=runtime,
+        )
 
     @property
-    def model_dir(self) -> Path:
-        return self._model_dir
+    def backend(self) -> str:
+        return "pnpu"
+
+    @property
+    def capabilities(self) -> dict[str, Any]:
+        return dict(self._capabilities)
+
+    @property
+    def model_file(self) -> Path:
+        return self._model_file
+
+    @property
+    def mmproj_file(self) -> Path:
+        return self._mmproj_file
 
     @property
     def supported_languages(self) -> tuple[str, ...]:
@@ -589,7 +654,7 @@ class ASRModel:
         sample_rate: Optional[int] = None,
         language: Optional[str] = None,
         style: str = "verbatim",
-        timestamps: bool = True,
+        timestamps: bool = False,
         channel: Optional[int] = None,
         max_new_tokens: Optional[int] = None,
         prompt: Optional[str] = None,
@@ -639,7 +704,7 @@ class ASRModel:
         sample_rates: Optional[Sequence[Optional[int]]] = None,
         language: Optional[str] = None,
         style: str = "verbatim",
-        timestamps: bool = True,
+        timestamps: bool = False,
         channel: Optional[int] = None,
         max_new_tokens: Optional[int] = None,
         prompt: Optional[str] = None,
@@ -722,7 +787,7 @@ class ASRModel:
         sample_rate: Optional[int] = None,
         language: Optional[str] = None,
         style: str = "verbatim",
-        timestamps: bool = True,
+        timestamps: bool = False,
         channel: Optional[int] = None,
         max_new_tokens: Optional[int] = None,
         prompt: Optional[str] = None,

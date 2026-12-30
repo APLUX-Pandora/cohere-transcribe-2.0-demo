@@ -116,42 +116,6 @@ def _resolve_library_path() -> Path:
     )
 
 
-DEFAULT_MODEL_NAME = "Cohere-Transcribe-2.0"
-
-
-def discover_model_dir(model_dir: Optional[str | os.PathLike[str]] = None) -> Path:
-    """Resolve the Cohere-Transcribe-2.0 model directory."""
-    if model_dir is not None:
-        p = Path(model_dir).expanduser().resolve()
-        if (p / "models.json").is_file():
-            return p
-        if (p / DEFAULT_MODEL_NAME / "models.json").is_file():
-            return p / DEFAULT_MODEL_NAME
-        raise ModelLoadError(f"Model directory does not contain models.json: {p}")
-
-    candidates: list[Path] = []
-    env_dir = os.environ.get("PANDORA_MODEL_DIR")
-    if env_dir:
-        p = Path(env_dir).expanduser()
-        candidates.extend([p, p / DEFAULT_MODEL_NAME])
-
-    cwd = Path.cwd()
-    candidates.extend([
-        cwd / "models",
-        cwd / "models" / DEFAULT_MODEL_NAME,
-        cwd / DEFAULT_MODEL_NAME,
-    ])
-
-    for cand in candidates:
-        if (cand / "models.json").is_file():
-            return cand.resolve()
-
-    searched = ", ".join(str(c) for c in candidates)
-    raise ModelLoadError(
-        f"Could not find models.json. Pass model_dir explicitly or set PANDORA_MODEL_DIR. (Searched: {searched})"
-    )
-
-
 def _preload_runtime_library() -> None:
     try:
         import pandora_runtime._native as rt_native  # type: ignore
@@ -187,6 +151,18 @@ def get_lib() -> ctypes.CDLL:
         ctypes.POINTER(PctError),
     ]
     lib.pct_create.restype = ctypes.c_int
+
+    lib.pct_create_with_options.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(PctError),
+    ]
+    lib.pct_create_with_options.restype = ctypes.c_int
+
+    lib.pct_model_capabilities_json.argtypes = [ctypes.c_void_p]
+    lib.pct_model_capabilities_json.restype = ctypes.c_char_p
 
     lib.pct_destroy.argtypes = [ctypes.c_void_p]
     lib.pct_destroy.restype = None

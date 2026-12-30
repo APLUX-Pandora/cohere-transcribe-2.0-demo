@@ -1,13 +1,16 @@
 # Python API
 
-`pandora_cohere_transcribe` · On-device 14-language ASR SDK that loads encrypted Cohere-Transcribe-2.0 AIDEM models on Qualcomm NPU and produces transcriptions with word-level timestamps.
+`pandora_cohere_transcribe` · Multilingual speech recognition SDK (14 languages) accelerated on PNPU.
 
 ## Quick start
 
 ```python
 from pandora_cohere_transcribe import ASRModel
 
-with ASRModel.from_pretrained("models") as model:
+with ASRModel.from_pretrained(
+    "models/targets/pnpu/cohere-transcribe-2.0-Q8_0.pnpu",
+    mmproj_file="models/targets/pnpu/mmproj-cohere-transcribe-2.0-Q8_0.pnpu",
+) as model:
     result = model.transcribe("examples/assets/sample_en.wav")
     print(result.text, result.finish_reason)
 ```
@@ -16,64 +19,61 @@ with ASRModel.from_pretrained("models") as model:
 
 | Name | Signature | Returns | Purpose |
 | --- | --- | --- | --- |
-| `ASRModel.from_pretrained` | `(model_dir, *, runtime=None)` | `ASRModel` | Load a model folder (`model_dir` is required) |
-| `ASRModel.transcribe` | `(audio, *, sample_rate=None, language=None, style="verbatim", timestamps=True, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `TranscriptionResult` | Transcribe a single audio clip (up to 35.0 s) |
-| `ASRModel.transcribe_batch` | `(audios, *, sample_rates=None, language=None, style="verbatim", timestamps=True, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `list[TranscriptionResult]` | Transcribe a batch of 1 to 8 clips |
-| `ASRModel.transcribe_stream` | `(audio, *, sample_rate=None, language=None, style="verbatim", timestamps=True, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `TranscriptionStream` | Stream decoded text deltas incrementally |
+| `ASRModel.from_pretrained` | `(model_file, *, mmproj_file=None, async_init=True, load_threads=3, runtime=None)` | `ASRModel` | Load encrypted `.pnpu` model and audio encoder files |
+| `ASRModel.transcribe` | `(audio, *, sample_rate=None, language=None, style="verbatim", timestamps=False, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `TranscriptionResult` | Transcribe one audio clip |
+| `ASRModel.transcribe_batch` | `(audios, *, sample_rates=None, language=None, style="verbatim", timestamps=False, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `list[TranscriptionResult]` | Sequentially transcribe 1 to 8 clips reusing loaded weights |
+| `ASRModel.transcribe_stream` | `(audio, *, sample_rate=None, language=None, style="verbatim", timestamps=False, channel=None, max_new_tokens=None, prompt=None, hotwords=None)` | `TranscriptionStream` | Stream incremental text chunks while decoding |
 | `ASRModel.close` | `()` | `None` | Release the model; safe to call twice |
-| `ASRModel.model_dir` | property | `Path` | Resolved model directory |
-| `ASRModel.supported_languages` | property | `tuple[str, ...]` | Supported language names |
-| `ASRModel.max_audio_seconds` | property | `float` | Maximum single-window clip duration (`35.0`) |
-| `TranscriptionStream.cancel` | `()` | `None` | Request cooperative cancellation of an active stream |
-| `TranscriptionStream.close` | `()` | `None` | Cancel the stream if active and wait for cleanup; safe to call twice |
-| `TranscriptionStream.result` | property | `TranscriptionResult` | Final transcription result (waits until stream finishes; raises `CancelledError` if cancelled) |
-| `discover_model_dir` | `(model_dir=None)` | `Path` | Locate a model directory containing `models.json` |
+| `ASRModel.capabilities` | property | `dict[str, Any]` | Read-only backend capability snapshot (`backend`, `model_format`, `async_init`, `load_threads`, `max_audio_seconds`, `timestamps`) |
+
+Hardware configuration (`Runtime`, `CpuOptions`, `PnpuOptions`) is documented in [Runtime](RUNTIME_API.md).
 
 ## Parameters
 
-### `transcribe`
+### `ASRModel.from_pretrained`
 
 | Parameter | Type | Default | Range / unit | Meaning |
 | --- | --- | --- | --- | --- |
-| `audio` | `str \| Path \| bytes \| bytearray \| np.ndarray` | required | `<= 35.0` s | File path, WAV bytes, or 1D `(frames,)` / 2D `(frames, channels)` array |
-| `sample_rate` | `int \| None` | `None` | `> 0` Hz | Required when `audio` is a `numpy.ndarray`; ignored for files/WAV bytes |
-| `language` | `str \| None` | `None` | `None` or one of [Supported languages](#supported-languages) (name or ISO-639-1 code) | `None` (default) enables automatic language detection (Auto mode); passing a supported language name or ISO-639-1 code (case-insensitive) forces that language. `""` and `"auto"` raise `InvalidInputError` |
-| `style` | `str` | `"verbatim"` | `"verbatim"`, `"clean"` | Punctuated (`"verbatim"`) or normalized (`"clean"`) transcript |
-| `timestamps` | `bool` | `True` | `True` / `False` | Compute word-level timestamps via native alignment |
-| `channel` | `int \| None` | `None` | `>= 0` or `None` | `None` uses mono directly or averages stereo `(L+R)/2` (audio with `> 2` channels requires an explicit `channel` index); integer selects one channel (`0..channels-1`) |
-| `max_new_tokens` | `int \| None` | `None` | `>= 1` or `None` (default `448`) | Maximum decoder steps |
-| `prompt` | `str \| None` | `None` | unsupported | Passing any non-`None` value raises `UnsupportedFeatureError` |
-| `hotwords` | `Sequence[str] \| None` | `None` | unsupported | Passing any non-`None` value raises `UnsupportedFeatureError` |
+| `model_file` | `str \| PathLike` | required | `.pnpu` file path | Path to the encrypted decoder `.pnpu` package |
+| `mmproj_file` | `str \| PathLike` | required | `.pnpu` file path | Path to the encrypted audio encoder `.pnpu` package |
+| `async_init` | `bool` | `True` | `True` / `False` | Enable parallel initialization across `load_threads` |
+| `load_threads` | `int` | `3` | `1..16` | Number of threads used during parallel initialization |
+| `runtime` | `Runtime \| None` | `None` | `Runtime` | Optional hardware settings; `None` applies SDK defaults |
 
-### `transcribe_batch`
+### `ASRModel.transcribe` / `transcribe_stream` / `transcribe_batch`
 
-Accepts `audios` (1 to 8 items) and optional `sample_rates` (matching length when passing arrays), plus the same keyword options as `transcribe`.
+| Parameter | Type | Default | Range / unit | Meaning |
+| --- | --- | --- | --- | --- |
+| `audio` | `str \| PathLike \| bytes \| ndarray` | required | file, WAV bytes, or float PCM | Audio file path, WAV bytes, or floating-point NumPy array `(frames,)` or `(frames, channels)` (integer arrays are rejected) |
+| `sample_rate` | `int \| None` | `None` | positive Hz | Required for NumPy PCM arrays; decoded automatically for files and WAV bytes |
+| `language` | `str \| None` | `None` | See table below | `None` enables automatic language detection; `"auto"` and `""` raise `InvalidInputError` |
+| `style` | `str` | `"verbatim"` | `"verbatim"` or `"clean"` | Output formatting style |
+| `timestamps` | `bool` | `False` | `True` / `False` | Reserved compatibility flag (`words` is empty on PNPU) |
+| `channel` | `int \| None` | `None` | `0..channels-1` | `None` downmixes stereo `(L+R)/2`; required when audio has more than 2 channels |
+| `max_new_tokens` | `int \| None` | `None` | `>= 1` (capped at 500) | `None` uses the default limit of 448 tokens |
+| `prompt` | `str \| None` | `None` | unsupported | Passing a non-`None` value raises `UnsupportedFeatureError` |
+| `hotwords` | `Sequence[str] \| None` | `None` | unsupported | Passing a non-`None` value raises `UnsupportedFeatureError` |
 
-### `transcribe_stream`
+### Supported languages (`language=`)
 
-Accepts the same arguments as `transcribe` and returns a `TranscriptionStream` context manager / iterator yielding `TranscriptionChunk`.
+Passing `language=None` (or omitting `--language` in CLI examples) runs automatic language detection across all 14 verified languages. Passing an explicit name or ISO-639-1 code forces that language; passing `"auto"`, `""`, or an unsupported language raises `InvalidInputError`.
 
-### Supported languages
-
-Pass `language=None` (default) for automatic language detection (**Auto mode**), or pass any of the 14 supported language names or ISO-639-1 codes below (case-insensitive; also exposed via `model.supported_languages`). Empty strings `""` and `"auto"` raise `InvalidInputError`.
-
-| Value (`language`) | ISO-639-1 code | Mode / Language |
-| --- | --- | --- |
-| `None` (default) | — | Automatic language detection (Auto mode) |
-| `"Arabic"` | `"ar"` | Arabic |
-| `"Chinese"` | `"zh"` | Chinese |
-| `"Dutch"` | `"nl"` | Dutch |
-| `"English"` | `"en"` | English |
-| `"French"` | `"fr"` | French |
-| `"German"` | `"de"` | German |
-| `"Greek"` | `"el"` | Greek |
-| `"Italian"` | `"it"` | Italian |
-| `"Japanese"` | `"ja"` | Japanese |
-| `"Korean"` | `"ko"` | Korean |
-| `"Polish"` | `"pl"` | Polish |
-| `"Portuguese"` | `"pt"` | Portuguese |
-| `"Spanish"` | `"es"` | Spanish |
-| `"Vietnamese"` | `"vi"` | Vietnamese |
+| Language | ISO-639-1 code |
+| --- | --- |
+| `Arabic` | `ar` |
+| `Chinese` | `zh` |
+| `Dutch` | `nl` |
+| `English` | `en` |
+| `French` | `fr` |
+| `German` | `de` |
+| `Greek` | `el` |
+| `Italian` | `it` |
+| `Japanese` | `ja` |
+| `Korean` | `ko` |
+| `Polish` | `pl` |
+| `Portuguese` | `pt` |
+| `Spanish` | `es` |
+| `Vietnamese` | `vi` |
 
 ## Results and cleanup
 
@@ -81,47 +81,32 @@ Pass `language=None` (default) for automatic language detection (**Auto mode**),
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `text` | `str` | Full transcribed text |
-| `language` | `str \| None` | Detected or requested language name |
-| `duration_s` | `float` | Audio duration in seconds |
-| `finish_reason` | `str` | `"stop"` (normal completion) or `"length"` (truncated by `max_new_tokens`) |
-| `is_complete` | `bool` | Read-only derived flag: `True` when `finish_reason == "stop"`, `False` when truncated by `max_new_tokens` |
-| `words` | `list[WordTimestamp]` | Word-level timestamps (`word`, `start_s`, `end_s`); empty when `timestamps=False` |
-| `bucket_s` | `int` | Selected encoder bucket (`10`, `20`, or `35`) |
-| `encoder_ms` | `float` | Encoder execution time in milliseconds |
+| `text` | `str` | Transcribed text |
+| `language` | `str \| None` | Forced or detected language name, or `None` if unknown |
+| `duration_s` | `float` | Input audio duration in seconds (`num_frames / sample_rate`) |
+| `finish_reason` | `str` | `"stop"` on normal completion, `"length"` when capped by `max_new_tokens` |
+| `is_complete` | `bool` | Read-only property (`finish_reason == "stop"`) |
+| `encoder_ms` | `float` | Audio encoder execution time in milliseconds |
 | `decoder_ms` | `float` | Decoder execution time in milliseconds |
-| `decoder_steps` | `int` | Number of autoregressive decoder steps |
-
-### `TranscriptionChunk`
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `delta` | `str` | Incremental decoded text fragment |
-| `language` | `str \| None` | Detected or requested language name |
+| `decoder_steps` | `int` | Number of decoder steps executed |
+| `words` | `list[WordTimestamp]` | Empty list on PNPU |
 
 ### Errors
 
 | Exception | When |
 | --- | --- |
-| `InvalidInputError` | Invalid audio type/file, missing `sample_rate` for arrays, unsupported language/style, or invalid batch size |
-| `UnsupportedFeatureError` | Passing non-`None` `prompt` or `hotwords` |
-| `AudioTooLongError` | Single audio clip exceeds 35.0 seconds |
-| `ModelLoadError` | Missing model files, incompatible SoC target, or AIDEM/LMS load failure |
-| `BackendError` | QNN HTP execution error |
-| `CancelledError` | Stream cancelled before completion |
+| `InvalidInputError` | Invalid arguments, integer PCM, bad channel index, or unsupported language/style |
+| `UnsupportedFeatureError` | Unsupported options (`prompt`, `hotwords`, unsupported runtime options or unavailable NPU device) |
+| `AudioTooLongError` | Audio exceeds single-window duration limit |
+| `ModelLoadError` | Missing file, unencrypted/tampered package, architecture mismatch, or LMS authorization failure |
+| `BackendError` | NPU execution error |
+| `CancelledError` | Streaming transcription cancelled via `stream.cancel()` or early close |
 
 ### Lifecycle
 
-Load the model synchronously with `ASRModel.from_pretrained(...)` and release it with `close()` or a `with` block. Calling `close()` more than once is safe; calling inference methods after `close()` raises `PandoraASRError`. Returned results own their Python strings and lists and are unaffected by later calls or `close()`. For streaming, iterate inside a `with model.transcribe_stream(...) as stream:` block (or call `stream.close()`); exiting early or calling `stream.cancel()` stops further decoding, and accessing `stream.result` on a cancelled stream raises `CancelledError`. Calling `model.close()` cancels and waits for any active streams before releasing the native model.
-
-```python
-with ASRModel.from_pretrained("models") as model:
-    with model.transcribe_stream("examples/assets/sample_en.wav") as stream:
-        for chunk in stream:
-            print(chunk.delta, end="", flush=True)
-        final = stream.result
-```
+Use `ASRModel` and `TranscriptionStream` as context managers (`with`) or call `close()` explicitly. `close()` cancels active streams, waits for in-flight inference to finish, and releases native resources; calling `close()` twice is safe, and calling `transcribe()` after `close()` raises `PandoraASRError`.
 
 ## Advanced
 
-For streaming, batching, and pause-based splitting of audio longer than 35 seconds, see the [examples](../examples/README.md). For optional CPU affinity, QNN performance mode, priority, and NPU device selection, see [Runtime](RUNTIME_API.md).
+- For streaming output, batch processing, and long-audio chunking, see the [examples](../examples/README.md).
+- For CPU affinity, PNPU performance modes, and multi-NPU device selection, see [Runtime](RUNTIME_API.md).

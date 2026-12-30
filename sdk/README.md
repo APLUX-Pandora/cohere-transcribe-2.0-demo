@@ -1,14 +1,15 @@
 # Cohere-Transcribe-2.0 SDK
 
-On-device 14-language ASR SDK that loads encrypted Cohere-Transcribe-2.0 AIDEM models on Qualcomm NPU and produces transcriptions with word-level timestamps.
+Multilingual speech recognition SDK (14 languages) powered by Pandora PNPU.
 
 ## What's included
 
 | Path | Content |
 | --- | --- |
 | `python/pandora_cohere_transcribe/` | Python package (`from pandora_cohere_transcribe import ASRModel`) |
-| `include/` | C header |
-| `lib/` | Prebuilt native library with its QNN runtime |
+| `include/` | C headers (`pandora_cohere_transcribe.h`, `pandora_runtime.h`) |
+| `lib/` | Prebuilt native library (`libpandora_cohere_transcribe.so`) and DSP libraries under `lib/pnpu/` |
+| `wheels/` | Shared `pandora-runtime` wheel |
 | `SHA256SUMS` | Checksums of the shipped files |
 
 ## Install
@@ -27,7 +28,10 @@ The device must pass `sudo lms check`. The SDK does not install LMS or drivers a
 ```python
 from pandora_cohere_transcribe import ASRModel
 
-with ASRModel.from_pretrained("models") as model:
+with ASRModel.from_pretrained(
+    "models/targets/pnpu/cohere-transcribe-2.0-Q8_0.pnpu",
+    mmproj_file="models/targets/pnpu/mmproj-cohere-transcribe-2.0-Q8_0.pnpu",
+) as model:
     result = model.transcribe("examples/assets/sample_en.wav")
     print(result.text, result.finish_reason)
 ```
@@ -35,7 +39,7 @@ with ASRModel.from_pretrained("models") as model:
 ## Documentation
 
 - [Python API](PYTHON_API.md)
-- [Runtime API](RUNTIME_API.md)
+- [Runtime](RUNTIME_API.md)
 - [C ABI](../docs/C_ABI.md)
 - [Examples](../examples/README.md)
 - [Licensing](../LICENSING.md)
